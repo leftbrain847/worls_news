@@ -146,7 +146,7 @@
     ['Syria','SY'],['Taiwan','TW'],['Tajikistan','TI'],['Tanzania','TZ'],['Thailand','TH'],
     ['Timor-Leste','TT','East Timor'],['Togo','TO'],['Tonga','TN'],['Trinidad and Tobago','TD'],['Tunisia','TS'],
     ['Türkiye','TU','Turkey'],['Turkmenistan','TX'],['Tuvalu','TV'],['Uganda','UG'],['Ukraine','UP'],
-    ['United Arab Emirates','AE','UAE'],['United Kingdom','UK','Britain'],['United States','US'],['Uruguay','UY'],['Uzbekistan','UZ'],
+    ['United Arab Emirates','AE'],['United Kingdom','UK','Britain'],['United States','US'],['Uruguay','UY'],['Uzbekistan','UZ'],
     ['Vanuatu','NH'],['Venezuela','VE'],['Vietnam','VM'],['Yemen','YM'],['Zambia','ZA'],
     ['Zimbabwe','ZI'],
   ].map(([name, code, search]) => ({ name, code, search: search || name }));
@@ -298,9 +298,15 @@
     let stories = groupStories(articles, cfg.similarity);
     let widened = false;
     if (stories.length < cfg.topN) {
-      widened = true;
-      articles = articles.concat(await run('mention'));
-      stories = groupStories(articles, cfg.similarity);
+      // Keep what we have if the wider query fails (busy service, rejected phrase): fewer stories beat none.
+      try {
+        const more = await run('mention');
+        widened = true;
+        articles = articles.concat(more);
+        stories = groupStories(articles, cfg.similarity);
+      } catch (e) {
+        if (!stories.length) throw e;
+      }
     }
     return { country, category: CATEGORIES[categoryKey], stories: rankStories(stories, cfg.topN), queries: used, widened, total: articles.length };
   }

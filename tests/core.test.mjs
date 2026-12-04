@@ -100,6 +100,17 @@ test('end to end: one request when local outlets already give 10 stories', async
   assert.equal(r.stories.length, 10);
 });
 
+test('end to end: keeps first-query stories when the wider query fails', async () => {
+  let n = 0;
+  const r = await core.loadTrending({ countryCode: 'TV', categoryKey: 'top', fetchText: async () => {
+    if (n++ === 0) return reply(distinct(3, 'tv', 'tuvalu'));
+    throw new Error('busy');
+  } });
+  assert.equal(r.stories.length, 3);
+  assert.equal(r.widened, false);
+  await assert.rejects(core.loadTrending({ countryCode: 'TV', categoryKey: 'top', fetchText: async () => { throw new Error('busy'); } }), /busy/);
+});
+
 test('time labels', () => {
   const now = new Date('2026-12-04T12:00:00Z');
   assert.equal(core.timeAgo(new Date('2026-12-04T11:45:00Z'), now), '15 min ago');
