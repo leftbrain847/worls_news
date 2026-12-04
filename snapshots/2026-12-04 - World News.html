@@ -1,0 +1,462 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta name="sprint-public" content="yes">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>World News</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #fff; --ink: #14181f; --muted: #5b6573; --line: #dde1e7;
+    --accent: #1f5fd1; --accent-ink: #fff; --chip: #eef1f5; --warn: #8a5a00; --warn-bg: #fff6e0;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1216; --card: #171b21; --ink: #e8ebf0; --muted: #9aa4b2; --line: #2a313b;
+      --accent: #6c9bff; --accent-ink: #0f1216; --chip: #222831; --warn: #ffcf70; --warn-bg: #2b2414;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 20px 16px 48px; }
+  h1 { font-size: 1.6rem; margin: 0 0 4px; letter-spacing: -0.01em; }
+  .sub { color: var(--muted); margin: 0 0 18px; font-size: .95rem; }
+  .controls { display: grid; gap: 12px; background: var(--card); border: 1px solid var(--line);
+    border-radius: 12px; padding: 14px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .lbl { display: block; margin-bottom: 6px; font-size: .8rem; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  input[type=search], select { font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line);
+    border-radius: 8px; padding: 10px 12px; min-height: 44px; }
+  input[type=search] { flex: 1 1 140px; min-width: 0; }
+  select { flex: 2 1 200px; min-width: 0; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip { font: inherit; font-size: .92rem; border: 1px solid var(--line); background: var(--chip); color: var(--ink);
+    border-radius: 999px; padding: 10px 14px; min-height: 44px; cursor: pointer; }
+  .chip[aria-pressed=true] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  .toggle { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; font-size: .92rem; cursor: pointer; }
+  .toggle input { width: 20px; height: 20px; }
+  .go { font: inherit; font-weight: 600; background: var(--accent); color: var(--accent-ink); border: 0;
+    border-radius: 8px; padding: 10px 18px; min-height: 44px; cursor: pointer; margin-left: auto; }
+  .go:disabled { opacity: .6; cursor: default; }
+  #status { margin: 16px 2px 8px; color: var(--muted); font-size: .92rem; min-height: 1.4em; }
+  #status.warn { color: var(--warn); background: var(--warn-bg); padding: 10px 12px; border-radius: 8px; }
+  ol#stories { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+  .story { display: grid; grid-template-columns: 36px 1fr; gap: 10px; background: var(--card);
+    border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+  .rank { font-weight: 700; font-size: 1.15rem; color: var(--accent); text-align: center; padding-top: 1px; }
+  .story a { color: var(--ink); text-decoration: none; font-weight: 600; overflow-wrap: anywhere; }
+  .story a:hover, .story a:focus-visible { text-decoration: underline; }
+  .meta { color: var(--muted); font-size: .85rem; margin-top: 4px; overflow-wrap: anywhere; }
+  .badge { display: inline-block; background: var(--chip); border-radius: 6px; padding: 1px 7px; margin-right: 6px; font-size: .8rem; }
+  .also { color: var(--muted); font-size: .82rem; margin-top: 4px; overflow-wrap: anywhere; }
+  .skeleton { height: 64px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); opacity: .6; }
+  footer { margin-top: 28px; color: var(--muted); font-size: .82rem; }
+  footer a { color: inherit; }
+</style>
+</head>
+<body>
+<main>
+  <h1>World News</h1>
+  <p class="sub">The top 10 stories trending in any country over the last 24 hours, ranked by how many outlets are running them.</p>
+
+  <section class="controls" aria-label="Choose a country and category">
+    <div>
+      <label class="lbl" for="country">Country</label>
+      <div class="row">
+        <input type="search" id="filter" placeholder="Filter countries" aria-label="Filter countries" autocomplete="off">
+        <select id="country"></select>
+      </div>
+    </div>
+    <div>
+      <span class="lbl" id="catlbl">Category</span>
+      <div class="chips" id="cats" role="group" aria-labelledby="catlbl"></div>
+    </div>
+    <div class="row">
+      <label class="toggle"><input type="checkbox" id="english"> English-language sources only</label>
+      <button class="go" id="go" type="button">Get top 10</button>
+    </div>
+  </section>
+
+  <p id="status" role="status" aria-live="polite"></p>
+  <ol id="stories" aria-label="Trending stories"></ol>
+
+  <footer>
+    Headlines come from the <a href="https://www.gdeltproject.org/" rel="noopener noreferrer" target="_blank">GDELT Project</a>'s
+    open news index, which covers outlets worldwide in many languages. Each link goes to the original publisher.
+    "Outlets" counts the different sites running a similar headline.
+  </footer>
+</main>
+
+<script id="core">
+// Pure logic (no DOM): queries, parsing, grouping and ranking. tests/core.test.mjs runs this script directly.
+(function (root) {
+  'use strict';
+
+  const CONFIG = {
+    api: 'https://api.gdeltproject.org/api/v2/doc/doc',
+    timespan: '24h',        // "trending" window
+    maxRecords: 75,         // articles fetched per query (the API caps this at 250)
+    topN: 10,               // stories shown
+    similarity: 0.5,        // headline word overlap (Jaccard) for two articles to count as one story
+    minGapMs: 5500,         // the API asks for at most one request every 5 seconds
+    cacheMinutes: 15,
+    defaultCountry: 'US',
+    defaultCategory: 'top',
+  };
+
+  // [display name, FIPS 10-4 code (the API's sourcecountry code), name to search headlines for]
+  // 196 countries: the 193 UN members, the 2 UN observer states (Holy See, Palestine) and Taiwan.
+  const COUNTRIES = [
+    ['Afghanistan','AF'],['Albania','AL'],['Algeria','AG'],['Andorra','AN'],['Angola','AO'],
+    ['Antigua and Barbuda','AC'],['Argentina','AR'],['Armenia','AM'],['Australia','AS'],['Austria','AU'],
+    ['Azerbaijan','AJ'],['Bahamas','BF'],['Bahrain','BA'],['Bangladesh','BG'],['Barbados','BB'],
+    ['Belarus','BO'],['Belgium','BE'],['Belize','BH'],['Benin','BN'],['Bhutan','BT'],
+    ['Bolivia','BL'],['Bosnia and Herzegovina','BK','Bosnia'],['Botswana','BC'],['Brazil','BR'],['Brunei','BX'],
+    ['Bulgaria','BU'],['Burkina Faso','UV'],['Burundi','BY'],['Cabo Verde','CV','Cape Verde'],['Cambodia','CB'],
+    ['Cameroon','CM'],['Canada','CA'],['Central African Republic','CT'],['Chad','CD'],['Chile','CI'],
+    ['China','CH'],['Colombia','CO'],['Comoros','CN'],['Congo (Republic of the)','CF','Brazzaville'],['Congo (Democratic Republic of the)','CG','DR Congo'],
+    ['Costa Rica','CS'],["Côte d'Ivoire",'IV','Ivory Coast'],['Croatia','HR'],['Cuba','CU'],['Cyprus','CY'],
+    ['Czechia','EZ','Czech'],['Denmark','DA'],['Djibouti','DJ'],['Dominica','DO'],['Dominican Republic','DR'],
+    ['Ecuador','EC'],['Egypt','EG'],['El Salvador','ES'],['Equatorial Guinea','EK'],['Eritrea','ER'],
+    ['Estonia','EN'],['Eswatini','WZ'],['Ethiopia','ET'],['Fiji','FJ'],['Finland','FI'],
+    ['France','FR'],['Gabon','GB'],['Gambia','GA'],['Georgia','GG','Tbilisi'],['Germany','GM'],
+    ['Ghana','GH'],['Greece','GR'],['Grenada','GJ'],['Guatemala','GT'],['Guinea','GV','Conakry'],
+    ['Guinea-Bissau','PU'],['Guyana','GY'],['Haiti','HA'],['Holy See (Vatican City)','VT','Vatican'],['Honduras','HO'],
+    ['Hungary','HU'],['Iceland','IC'],['India','IN'],['Indonesia','ID'],['Iran','IR'],
+    ['Iraq','IZ'],['Ireland','EI'],['Israel','IS'],['Italy','IT'],['Jamaica','JM'],
+    ['Japan','JA'],['Jordan','JO','Amman'],['Kazakhstan','KZ'],['Kenya','KE'],['Kiribati','KR'],
+    ['Korea, North','KN','North Korea'],['Korea, South','KS','South Korea'],['Kuwait','KU'],['Kyrgyzstan','KG'],['Laos','LA'],
+    ['Latvia','LG'],['Lebanon','LE'],['Lesotho','LT'],['Liberia','LI'],['Libya','LY'],
+    ['Liechtenstein','LS'],['Lithuania','LH'],['Luxembourg','LU'],['Madagascar','MA'],['Malawi','MI'],
+    ['Malaysia','MY'],['Maldives','MV'],['Mali','ML'],['Malta','MT'],['Marshall Islands','RM'],
+    ['Mauritania','MR'],['Mauritius','MP'],['Mexico','MX'],['Micronesia','FM'],['Moldova','MD'],
+    ['Monaco','MN'],['Mongolia','MG'],['Montenegro','MJ'],['Morocco','MO'],['Mozambique','MZ'],
+    ['Myanmar','BM'],['Namibia','WA'],['Nauru','NR'],['Nepal','NP'],['Netherlands','NL'],
+    ['New Zealand','NZ'],['Nicaragua','NU'],['Niger','NG','Niamey'],['Nigeria','NI'],['North Macedonia','MK'],
+    ['Norway','NO'],['Oman','MU'],['Pakistan','PK'],['Palau','PS'],['Palestine','WE'],
+    ['Panama','PM'],['Papua New Guinea','PP'],['Paraguay','PA'],['Peru','PE'],['Philippines','RP'],
+    ['Poland','PL'],['Portugal','PO'],['Qatar','QA'],['Romania','RO'],['Russia','RS'],
+    ['Rwanda','RW'],['Saint Kitts and Nevis','SC'],['Saint Lucia','ST'],['Saint Vincent and the Grenadines','VC','Saint Vincent'],['Samoa','WS'],
+    ['San Marino','SM'],['São Tomé and Príncipe','TP','Sao Tome'],['Saudi Arabia','SA'],['Senegal','SG'],['Serbia','RI'],
+    ['Seychelles','SE'],['Sierra Leone','SL'],['Singapore','SN'],['Slovakia','LO'],['Slovenia','SI'],
+    ['Solomon Islands','BP'],['Somalia','SO'],['South Africa','SF'],['South Sudan','OD'],['Spain','SP'],
+    ['Sri Lanka','CE'],['Sudan','SU','Khartoum'],['Suriname','NS'],['Sweden','SW'],['Switzerland','SZ'],
+    ['Syria','SY'],['Taiwan','TW'],['Tajikistan','TI'],['Tanzania','TZ'],['Thailand','TH'],
+    ['Timor-Leste','TT','East Timor'],['Togo','TO'],['Tonga','TN'],['Trinidad and Tobago','TD'],['Tunisia','TS'],
+    ['Türkiye','TU','Turkey'],['Turkmenistan','TX'],['Tuvalu','TV'],['Uganda','UG'],['Ukraine','UP'],
+    ['United Arab Emirates','AE','UAE'],['United Kingdom','UK','Britain'],['United States','US'],['Uruguay','UY'],['Uzbekistan','UZ'],
+    ['Vanuatu','NH'],['Venezuela','VE'],['Vietnam','VM'],['Yemen','YM'],['Zambia','ZA'],
+    ['Zimbabwe','ZI'],
+  ].map(([name, code, search]) => ({ name, code, search: search || name }));
+
+  // Each category narrows the query with words its stories tend to use; "top" adds none.
+  const CATEGORIES = {
+    top:           { label: 'Top stories', terms: [] },
+    politics:      { label: 'Politics', terms: ['election', 'parliament', 'president', 'minister', 'government', 'senate', 'congress', 'opposition'] },
+    business:      { label: 'Business', terms: ['economy', 'business', 'market', 'stocks', 'inflation', 'company', 'trade', 'bank'] },
+    sports:        { label: 'Sports', terms: ['sport', 'football', 'soccer', 'cricket', 'basketball', 'tennis', 'rugby', 'match', 'league', 'olympic'] },
+    technology:    { label: 'Technology', terms: ['technology', 'tech', 'software', 'artificial intelligence', 'smartphone', 'cyber', 'startup', 'internet'] },
+    entertainment: { label: 'Entertainment', terms: ['film', 'movie', 'music', 'celebrity', 'actor', 'singer', 'television', 'concert'] },
+    health:        { label: 'Health', terms: ['health', 'hospital', 'disease', 'vaccine', 'outbreak', 'medical', 'doctors', 'virus'] },
+    science:       { label: 'Science', terms: ['science', 'scientists', 'research', 'space', 'climate', 'study', 'discovery', 'nasa'] },
+  };
+
+  const STOP = new Set(('the and for with from that this have has had are was were will would into over after about '
+    + 'than then they them their there what when where which while who whom why how its it\'s not but you your our out '
+    + 'new news says said say amid more most also just can could may might live update updates video watch photos').split(' '));
+
+  function findCountry(code) {
+    return COUNTRIES.find((c) => c.code === code) || null;
+  }
+
+  function termGroup(terms) {
+    const t = terms.map((w) => (/\s/.test(w) ? `"${w}"` : w));
+    return t.length > 1 ? `(${t.join(' OR ')})` : t.join('');
+  }
+
+  // mode "source": outlets based in the country. mode "mention": any outlet, headline or text naming the country.
+  function buildQuery(country, categoryKey, { mode = 'source', englishOnly = false } = {}) {
+    const cat = CATEGORIES[categoryKey];
+    if (!country || !cat) throw new Error('unknown country or category');
+    const parts = [mode === 'source' ? `sourcecountry:${country.code}` : `"${country.search.replace(/"/g, '')}"`];
+    if (cat.terms.length) parts.push(termGroup(cat.terms));
+    if (englishOnly) parts.push('sourcelang:english');
+    return parts.join(' ');
+  }
+
+  function buildUrl(query, cfg = CONFIG) {
+    const p = new URLSearchParams({
+      query, mode: 'artlist', format: 'json', maxrecords: String(cfg.maxRecords),
+      timespan: cfg.timespan, sort: 'hybridrel',
+    });
+    return `${cfg.api}?${p}`;
+  }
+
+  // The API answers errors as plain text with status 200, and "no results" as {} or {"articles": []}.
+  function parseResponse(text) {
+    const s = String(text || '').trim();
+    if (!s) return [];
+    let data;
+    try { data = JSON.parse(s); } catch { throw new Error(`news service said: ${s.slice(0, 160)}`); }
+    const list = Array.isArray(data && data.articles) ? data.articles : [];
+    return list
+      .map((a) => ({
+        title: cleanTitle(a.title),
+        url: safeUrl(a.url),
+        domain: String(a.domain || '').toLowerCase(),
+        seen: parseSeenDate(a.seendate),
+        language: a.language || '',
+        sourceCountry: a.sourcecountry || '',
+      }))
+      .filter((a) => a.title && a.url);
+  }
+
+  function safeUrl(u) {
+    try {
+      const url = new URL(String(u));
+      return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : '';
+    } catch { return ''; }
+  }
+
+  function cleanTitle(t) {
+    return String(t || '').replace(/\s+/g, ' ').trim();
+  }
+
+  // "20261204T193000Z" -> Date (or null)
+  function parseSeenDate(s) {
+    const m = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/.exec(String(s || ''));
+    if (!m) return null;
+    const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]));
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+
+  function tokens(title) {
+    // drop a trailing " - Outlet Name" / " | Outlet" so the same story from two sites still matches
+    const t = title.replace(/\s+[-|–—]\s+[^-|–—]{2,40}$/, '').toLowerCase();
+    const words = t.match(/[\p{L}\p{N}]+/gu) || [];
+    return new Set(words.filter((w) => w.length > 2 && !STOP.has(w)));
+  }
+
+  function jaccard(a, b) {
+    if (!a.size || !b.size) return 0;
+    let n = 0;
+    for (const w of a) if (b.has(w)) n++;
+    return n / (a.size + b.size - n);
+  }
+
+  // Group articles that are the same story (same url, or similar headline) into stories.
+  function groupStories(articles, threshold = CONFIG.similarity) {
+    const stories = [];
+    const seenUrl = new Set();
+    articles.forEach((a, i) => {
+      if (seenUrl.has(a.url)) return;
+      seenUrl.add(a.url);
+      const tk = tokens(a.title);
+      const exact = a.title.toLowerCase();
+      const hit = stories.find((s) => s.key === exact || jaccard(s.tokens, tk) >= threshold);
+      if (hit) {
+        hit.articles.push(a);
+        hit.domains.add(a.domain);
+        if (a.seen && (!hit.latest || a.seen > hit.latest)) hit.latest = a.seen;
+      } else {
+        stories.push({ key: exact, tokens: tk, lead: a, articles: [a], domains: new Set([a.domain]), latest: a.seen, order: i });
+      }
+    });
+    return stories;
+  }
+
+  // Trending = most different outlets on the story, then most recent, then the API's own relevance order.
+  function rankStories(stories, n = CONFIG.topN) {
+    return [...stories]
+      .sort((x, y) => (y.domains.size - x.domains.size)
+        || ((y.latest ? y.latest.getTime() : 0) - (x.latest ? x.latest.getTime() : 0))
+        || (x.order - y.order))
+      .slice(0, n);
+  }
+
+  function timeAgo(date, now = new Date()) {
+    if (!date) return '';
+    const m = Math.max(0, Math.round((now - date) / 60000));
+    if (m < 60) return `${m} min ago`;
+    const h = Math.round(m / 60);
+    return h < 48 ? `${h} h ago` : `${Math.round(h / 24)} days ago`;
+  }
+
+  // End to end: query outlets in the country; if that gives fewer than 10 stories, add stories naming the country.
+  // fetchText(url) -> Promise<string> is injected so the UI can pace requests and tests can fake the service.
+  async function loadTrending({ countryCode, categoryKey, englishOnly = false, fetchText, cfg = CONFIG }) {
+    const country = findCountry(countryCode);
+    const used = [];
+    const run = async (mode) => {
+      const q = buildQuery(country, categoryKey, { mode, englishOnly });
+      used.push(q);
+      return parseResponse(await fetchText(buildUrl(q, cfg)));
+    };
+    let articles = await run('source');
+    let stories = groupStories(articles, cfg.similarity);
+    let widened = false;
+    if (stories.length < cfg.topN) {
+      widened = true;
+      articles = articles.concat(await run('mention'));
+      stories = groupStories(articles, cfg.similarity);
+    }
+    return { country, category: CATEGORIES[categoryKey], stories: rankStories(stories, cfg.topN), queries: used, widened, total: articles.length };
+  }
+
+  root.NewsCore = {
+    CONFIG, COUNTRIES, CATEGORIES, findCountry, buildQuery, buildUrl, parseResponse, safeUrl, parseSeenDate,
+    tokens, jaccard, groupStories, rankStories, timeAgo, loadTrending,
+  };
+})(typeof window !== 'undefined' ? window : globalThis);
+</script>
+
+<script id="ui">
+(function () {
+  'use strict';
+  const { CONFIG, COUNTRIES, CATEGORIES, loadTrending, timeAgo } = window.NewsCore;
+  const $ = (id) => document.getElementById(id);
+  const sel = $('country'), filter = $('filter'), cats = $('cats'), english = $('english'), go = $('go');
+  const status = $('status'), list = $('stories');
+  const state = { country: CONFIG.defaultCountry, category: CONFIG.defaultCategory, run: 0 };
+
+  // Remember the last choice on this device (no server, nothing leaves the browser but the news query).
+  try {
+    const saved = JSON.parse(localStorage.getItem('worldNews.choice') || 'null');
+    if (saved && COUNTRIES.some((c) => c.code === saved.country)) state.country = saved.country;
+    if (saved && CATEGORIES[saved.category]) state.category = saved.category;
+    if (saved) english.checked = Boolean(saved.english);
+  } catch { /* storage unavailable: use defaults */ }
+
+  function fillCountries(q = '') {
+    const needle = q.trim().toLowerCase();
+    sel.textContent = '';
+    const matches = COUNTRIES.filter((c) => !needle || c.name.toLowerCase().includes(needle) || c.search.toLowerCase().includes(needle));
+    for (const c of matches) {
+      const o = document.createElement('option');
+      o.value = c.code; o.textContent = c.name;
+      if (c.code === state.country) o.selected = true;
+      sel.append(o);
+    }
+    if (!matches.length) {
+      const o = document.createElement('option');
+      o.textContent = 'No country matches'; o.disabled = true; o.selected = true;
+      sel.append(o);
+    } else if (!matches.some((c) => c.code === state.country)) {
+      state.country = matches[0].code;
+    }
+  }
+
+  function fillCategories() {
+    for (const [key, cat] of Object.entries(CATEGORIES)) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'chip'; b.dataset.key = key; b.textContent = cat.label;
+      b.setAttribute('aria-pressed', String(key === state.category));
+      b.addEventListener('click', () => {
+        state.category = key;
+        for (const x of cats.children) x.setAttribute('aria-pressed', String(x.dataset.key === key));
+        load();
+      });
+      cats.append(b);
+    }
+  }
+
+  // The API allows one request every 5 seconds per visitor: queue requests and keep 15-minute results.
+  let lastCall = 0;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  async function pacedFetch(url, isStale = () => false) {
+    const key = `worldNews.cache:${url}`;
+    try {
+      const hit = JSON.parse(sessionStorage.getItem(key) || 'null');
+      if (hit && Date.now() - hit.at < CONFIG.cacheMinutes * 60000) return hit.text;
+    } catch { /* no cache */ }
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const wait = lastCall + CONFIG.minGapMs - Date.now();
+      if (wait > 0) { setStatus(`Waiting ${Math.ceil(wait / 1000)} s for the news service (it allows one request every 5 s)…`); await sleep(wait); }
+      if (isStale()) throw new Error('superseded');
+      lastCall = Date.now();
+      let res;
+      try { res = await fetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer' }); }
+      catch { res = null; }   // network error, or the service's busy reply (it carries no CORS header)
+      if (res && res.ok) {
+        const text = await res.text();
+        try { sessionStorage.setItem(key, JSON.stringify({ at: Date.now(), text })); } catch { /* full */ }
+        return text;
+      }
+      if (attempt === 0) setStatus('The news service is busy. Trying again in a few seconds…');
+    }
+    throw new Error('The news service is busy right now (it limits how often it can be asked). Wait a few seconds and press "Get top 10".');
+  }
+
+  function setStatus(text, warn = false) {
+    status.textContent = text;
+    status.className = warn ? 'warn' : '';
+  }
+
+  function skeleton() {
+    list.textContent = '';
+    for (let i = 0; i < 4; i++) { const li = document.createElement('li'); li.className = 'skeleton'; list.append(li); }
+  }
+
+  function render(result) {
+    list.textContent = '';
+    const now = new Date();
+    result.stories.forEach((s, i) => {
+      const li = document.createElement('li'); li.className = 'story';
+      const rank = document.createElement('div'); rank.className = 'rank'; rank.textContent = String(i + 1);
+      const body = document.createElement('div');
+      const a = document.createElement('a');
+      a.href = s.lead.url; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = s.lead.title;
+      const meta = document.createElement('div'); meta.className = 'meta';
+      const badge = document.createElement('span'); badge.className = 'badge';
+      badge.textContent = `${s.domains.size} outlet${s.domains.size === 1 ? '' : 's'}`;
+      meta.append(badge, document.createTextNode([s.lead.domain, timeAgo(s.latest, now), s.lead.language].filter(Boolean).join(' · ')));
+      body.append(a, meta);
+      const others = [...s.domains].filter((d) => d && d !== s.lead.domain).slice(0, 4);
+      if (others.length) {
+        const also = document.createElement('div'); also.className = 'also';
+        also.textContent = `Also on ${others.join(', ')}${s.domains.size - 1 > others.length ? ' and more' : ''}`;
+        body.append(also);
+      }
+      li.append(rank, body);
+      list.append(li);
+    });
+  }
+
+  async function load() {
+    const run = ++state.run;
+    const country = COUNTRIES.find((c) => c.code === state.country);
+    if (!country) return;
+    try { localStorage.setItem('worldNews.choice', JSON.stringify({ country: state.country, category: state.category, english: english.checked })); } catch { /* ignore */ }
+    go.disabled = true;
+    skeleton();
+    setStatus(`Finding ${CATEGORIES[state.category].label.toLowerCase()} trending in ${country.name}…`);
+    try {
+      const result = await loadTrending({ countryCode: state.country, categoryKey: state.category, englishOnly: english.checked, fetchText: (u) => pacedFetch(u, () => run !== state.run) });
+      if (run !== state.run) return;   // a newer choice is loading
+      render(result);
+      const n = result.stories.length;
+      if (!n) setStatus(`No ${result.category.terms.length ? result.category.label.toLowerCase() + ' stories' : 'stories'} found for ${country.name} in the last 24 hours. Try "Top stories" or turn off English only.`, true);
+      else setStatus(`Top ${n} ${result.category.terms.length ? result.category.label.toLowerCase() + ' stories' : 'stories'} for ${country.name}, last 24 hours, from ${result.total} articles${result.widened ? ' (including coverage from outlets abroad)' : ''}.`);
+    } catch (e) {
+      if (run !== state.run) return;
+      list.textContent = '';
+      setStatus(e.message, true);
+    } finally {
+      if (run === state.run) go.disabled = false;
+    }
+  }
+
+  filter.addEventListener('input', () => fillCountries(filter.value));
+  sel.addEventListener('change', () => { state.country = sel.value; load(); });
+  english.addEventListener('change', load);
+  go.addEventListener('click', load);
+
+  fillCountries();
+  fillCategories();
+  load();
+})();
+</script>
+</body>
+</html>
