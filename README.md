@@ -1,9 +1,14 @@
 # World News
 
 Pick a country (all 196) and a category (top stories, politics, business, sports, technology, entertainment, health,
-science). The page links straight to the last 24 hours of coverage on Google News, Bing News and DuckDuckGo News, and
-lists the country's main news outlets. One self-contained page: it fetches nothing and needs no keys.
+science) and see the 10 stories most of that country's outlets are running, refreshed daily, plus last-24h search links
+(Google News, Bing News, DuckDuckGo News) and the country's main outlets. No keys anywhere.
 Share links: `#KE/sports` opens straight to that choice. "Surprise me" picks a random country.
+
+**Headlines** come from `.github/workflows/headlines.yml`, once a day: `scripts/fetch_headlines.mjs` finds each outlet's
+RSS/Atom feed (from its homepage), reads it, groups stories several outlets are running, tags categories by keyword and
+writes `headlines/<CODE>.json` to the `news-data` branch. The page loads that one small file from
+raw.githubusercontent.com. Run it by hand from Actions -> headlines -> Run workflow.
 
 **Outlets** come from Wikidata (CC0). `scripts/build_outlets.mjs` queries it once per country and embeds the result in the
 page (`<script id="outlets">`) and in `data/outlets.json`. A live per-visit query timed out for big countries, so the

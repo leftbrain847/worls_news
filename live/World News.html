@@ -55,6 +55,9 @@
   .also { color: var(--muted); font-size: .82rem; margin-top: 4px; overflow-wrap: anywhere; }
   .skeleton { height: 64px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); opacity: .6; }
   .outlets-h { margin: 22px 2px 8px; }
+  ol#headlines { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+  .story a.title { font-size: 1.02rem; }
+  .badge { display: inline-block; background: var(--chip); border-radius: 6px; padding: 1px 7px; margin-right: 6px; font-size: .8rem; }
   #outlets-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
   #outlets-list li { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; min-height: 44px; }
   #outlets-list a { color: var(--ink); font-weight: 600; text-decoration: none; overflow-wrap: anywhere; }
@@ -68,7 +71,7 @@
 <body>
 <main>
   <h1>World News</h1>
-  <p class="sub">Pick any of 196 countries and a category, then jump straight to the last 24 hours of coverage.</p>
+  <p class="sub">The top 10 stories in any of 196 countries, ranked by how many of its outlets are running them, refreshed daily.</p>
 
   <section class="controls" aria-label="Choose a country and category">
     <div>
@@ -84,20 +87,23 @@
     </div>
     <div class="row">
       <button class="alt" id="surprise" type="button">Surprise me</button>
-      <button class="go" id="go" type="button">Show sources</button>
+      <button class="go" id="go" type="button">Refresh</button>
     </div>
   </section>
 
   <p id="status" role="status" aria-live="polite"></p>
-  <ol id="stories" aria-label="News sources"></ol>
+  <ol id="headlines" aria-label="Top stories"></ol>
+
+  <h2 class="lbl outlets-h">Search the last 24 hours</h2>
+  <ol id="stories" aria-label="News searches"></ol>
 
   <h2 class="lbl outlets-h" id="outlets-h"></h2>
   <ul id="outlets-list" aria-labelledby="outlets-h"></ul>
 
   <footer>
-    Links open Google News, Bing News and DuckDuckGo News searches in a new tab. Outlet lists come from
-    <a href="https://www.wikidata.org/" rel="noopener noreferrer" target="_blank">Wikidata</a> (CC0), most widely known first,
-    and are built into this page, so it loads nothing from anywhere and stores only your last choice on this device.
+    Headlines are read once a day from each country's outlets' own RSS feeds and link to the publisher. Outlet lists come
+    from <a href="https://www.wikidata.org/" rel="noopener noreferrer" target="_blank">Wikidata</a> (CC0). Searches open
+    Google News, Bing News and DuckDuckGo News in a new tab. Only your last choice is stored, on this device.
   </footer>
 </main>
 
@@ -111,6 +117,9 @@
   const CONFIG = {
     defaultCountry: 'US',
     defaultCategory: 'top',
+    // one small file per country, rebuilt daily by .github/workflows/headlines.yml
+    headlinesBase: 'https://raw.githubusercontent.com/leftbrain847/worls_news/news-data/headlines/',
+    topN: 10,
   };
 
   // [display name, two-letter code (FIPS 10-4; used in share links), name to search for]
@@ -219,14 +228,47 @@
     }).slice(0, 12);
   }
 
-  root.NewsCore = { outletsFor, randomCountry, CONFIG, COUNTRIES, CATEGORIES, SEARCHES, findCountry, searchLinks, parseChoice, choiceHash };
+  function headlinesUrl(code) {
+    if (!findCountry(code)) throw new Error('unknown country');
+    return `${CONFIG.headlinesBase}${code}.json`;
+  }
+
+  // The daily file is built from publishers' feeds (untrusted): keep only well-formed stories with http(s) links.
+  function storiesFor(data, categoryKey) {
+    const cats = data && data.categories;
+    const list = cats && Object.hasOwn(CATEGORIES, categoryKey) && Object.hasOwn(cats, categoryKey) ? cats[categoryKey] : [];
+    if (!Array.isArray(list)) return [];
+    return list.flatMap((s) => {
+      if (!s || typeof s.title !== 'string' || !s.title.trim()) return [];
+      let url;
+      try { url = new URL(String(s.url)); } catch { return []; }
+      if (url.protocol !== 'https:' && url.protocol !== 'http:') return [];
+      const t = Date.parse(s.date);
+      return [{
+        title: s.title.trim().slice(0, 240), url: url.href, host: url.hostname.replace(/^www\./, ''),
+        outlet: typeof s.outlet === 'string' ? s.outlet.slice(0, 120) : '',
+        outlets: Number.isInteger(s.outlets) && s.outlets > 0 ? Math.min(s.outlets, 99) : 1,
+        date: Number.isNaN(t) ? null : new Date(t),
+      }];
+    }).slice(0, CONFIG.topN);
+  }
+
+  function timeAgo(date, now = new Date()) {
+    if (!date) return '';
+    const m = Math.max(0, Math.round((now - date) / 60000));
+    if (m < 60) return `${m} min ago`;
+    const h = Math.round(m / 60);
+    return h < 48 ? `${h} h ago` : `${Math.round(h / 24)} days ago`;
+  }
+
+  root.NewsCore = { headlinesUrl, storiesFor, timeAgo, outletsFor, randomCountry, CONFIG, COUNTRIES, CATEGORIES, SEARCHES, findCountry, searchLinks, parseChoice, choiceHash };
 })(typeof window !== 'undefined' ? window : globalThis);
 </script>
 
 <script id="ui">
 (function () {
   'use strict';
-  const { CONFIG, COUNTRIES, CATEGORIES, searchLinks, parseChoice, choiceHash, randomCountry, outletsFor } = window.NewsCore;
+  const { CONFIG, COUNTRIES, CATEGORIES, searchLinks, parseChoice, choiceHash, randomCountry, outletsFor, headlinesUrl, storiesFor, timeAgo } = window.NewsCore;
   let OUTLETS = {};
   try { OUTLETS = JSON.parse(document.getElementById('outlets').textContent); } catch { /* no outlet data: section says so */ }
   const $ = (id) => document.getElementById(id);
@@ -300,6 +342,56 @@
     }
   }
 
+  // Each country's daily file, fetched once per visit (no credentials, no referrer).
+  const daily = new Map();
+  let run = 0;
+  function dailyFor(code) {
+    if (!daily.has(code)) {
+      daily.set(code, fetch(headlinesUrl(code), { credentials: 'omit', referrerPolicy: 'no-referrer' })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null));
+    }
+    return daily.get(code);
+  }
+
+  function renderHeadlines(stories) {
+    const ol = $('headlines');
+    ol.textContent = '';
+    const now = new Date();
+    stories.forEach((s, i) => {
+      const li = document.createElement('li'); li.className = 'story';
+      const rank = document.createElement('div'); rank.className = 'rank'; rank.textContent = String(i + 1);
+      const body = document.createElement('div');
+      const a = document.createElement('a'); a.className = 'title';
+      a.href = s.url; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = s.title;
+      const meta = document.createElement('div'); meta.className = 'meta';
+      if (s.outlets > 1) {
+        const badge = document.createElement('span'); badge.className = 'badge'; badge.textContent = `${s.outlets} outlets`;
+        meta.append(badge);
+      }
+      meta.append(document.createTextNode([s.outlet || s.host, timeAgo(s.date, now)].filter(Boolean).join(' \u00b7 ')));
+      body.append(a, meta); li.append(rank, body); ol.append(li);
+    });
+  }
+
+  async function loadHeadlines(country) {
+    const mine = ++run;
+    const label = CATEGORIES[state.category].label.toLowerCase();
+    $('headlines').textContent = '';
+    setStatus(`Loading ${label} for ${country.name}\u2026`);
+    const data = await dailyFor(country.code);
+    if (mine !== run) return;   // a newer choice is loading
+    const stories = storiesFor(data, state.category);
+    renderHeadlines(stories);
+    if (!data) setStatus(`Today's headlines aren't available right now. The searches below still work.`);
+    else if (!stories.length) setStatus(`No ${label} from ${country.name}'s outlets in the last day. Try the searches below.`);
+    else {
+      const when = data.generated ? timeAgo(new Date(data.generated)) : '';
+      const n = stories.length, noun = `${state.category === 'top' ? '' : `${label} `}${n === 1 ? 'story' : 'stories'}`;
+      setStatus(`${n === CONFIG.topN ? 'Top 10' : n} ${noun} in ${country.name}, from its own outlets${when ? `, updated ${when}` : ''}.`);
+    }
+  }
+
   function load() {
     const country = COUNTRIES.find((c) => c.code === state.country);
     if (!country) return;
@@ -316,7 +408,7 @@
       body.append(a, meta); li.append(rank, body); list.append(li);
     });
     renderOutlets(country);
-    setStatus(`${CATEGORIES[state.category].label} in ${country.name}: tap a source to see what's trending now.`);
+    loadHeadlines(country);
   }
 
   filter.addEventListener('input', () => fillCountries(filter.value));
