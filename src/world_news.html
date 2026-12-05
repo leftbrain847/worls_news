@@ -58,7 +58,7 @@
 <body>
 <main>
   <h1>World News</h1>
-  <p class="sub">The top 10 stories trending in any country over the last 24 hours, ranked by how many outlets are running them.</p>
+  <p class="sub">Pick any of 196 countries and a category, then jump straight to the last 24 hours of coverage.</p>
 
   <section class="controls" aria-label="Choose a country and category">
     <div>
@@ -73,18 +73,16 @@
       <div class="chips" id="cats" role="group" aria-labelledby="catlbl"></div>
     </div>
     <div class="row">
-      <label class="toggle"><input type="checkbox" id="english"> English-language sources only</label>
-      <button class="go" id="go" type="button">Get top 10</button>
+      <button class="go" id="go" type="button">Show sources</button>
     </div>
   </section>
 
   <p id="status" role="status" aria-live="polite"></p>
-  <ol id="stories" aria-label="Trending stories"></ol>
+  <ol id="stories" aria-label="News sources"></ol>
 
   <footer>
-    Headlines come from the <a href="https://www.gdeltproject.org/" rel="noopener noreferrer" target="_blank">GDELT Project</a>'s
-    open news index, which covers outlets worldwide in many languages. Each link goes to the original publisher.
-    "Outlets" counts the different sites running a similar headline.
+    Links open Google News, Bing News and DuckDuckGo News searches in a new tab. This page loads nothing from them
+    and stores only your last choice on this device.
   </footer>
 </main>
 
@@ -310,7 +308,21 @@
     return { country, category: CATEGORIES[categoryKey], stories: rankStories(stories, cfg.topN), queries: used, widened, total: articles.length };
   }
 
+  // Search pages for the last 24 hours: links only, the page fetches nothing.
+  const SEARCHES = [
+    { name: 'Google News', url: (q) => `https://news.google.com/search?q=${encodeURIComponent(q + ' when:1d')}&hl=en-US&gl=US&ceid=US:en` },
+    { name: 'Bing News', url: (q) => `https://www.bing.com/news/search?q=${encodeURIComponent(q)}&qft=interval%3d%227%22` },
+    { name: 'DuckDuckGo News', url: (q) => `https://duckduckgo.com/?q=${encodeURIComponent(q)}&iar=news&ia=news&df=d` },
+  ];
+  function searchLinks(country, categoryKey) {
+    const cat = CATEGORIES[categoryKey];
+    if (!country || !cat) throw new Error('unknown country or category');
+    const q = categoryKey === 'top' ? country.search : `${country.search} ${cat.label.toLowerCase()}`;
+    return SEARCHES.map((s) => ({ name: s.name, url: s.url(q), query: q }));
+  }
+
   root.NewsCore = {
+    SEARCHES, searchLinks,
     CONFIG, COUNTRIES, CATEGORIES, findCountry, buildQuery, buildUrl, parseResponse, safeUrl, parseSeenDate,
     tokens, jaccard, groupStories, rankStories, timeAgo, loadTrending,
   };
@@ -322,7 +334,7 @@
   'use strict';
   const { CONFIG, COUNTRIES, CATEGORIES, loadTrending, timeAgo } = window.NewsCore;
   const $ = (id) => document.getElementById(id);
-  const sel = $('country'), filter = $('filter'), cats = $('cats'), english = $('english'), go = $('go');
+  const sel = $('country'), filter = $('filter'), cats = $('cats'), go = $('go');
   const status = $('status'), list = $('stories');
   const state = { country: CONFIG.defaultCountry, category: CONFIG.defaultCategory, run: 0 };
 
@@ -331,7 +343,6 @@
     const saved = JSON.parse(localStorage.getItem('worldNews.choice') || 'null');
     if (saved && COUNTRIES.some((c) => c.code === saved.country)) state.country = saved.country;
     if (saved && CATEGORIES[saved.category]) state.category = saved.category;
-    if (saved) english.checked = Boolean(saved.english);
   } catch { /* storage unavailable: use defaults */ }
 
   function fillCountries(q = '') {
@@ -429,34 +440,26 @@
     });
   }
 
-  async function load() {
-    const run = ++state.run;
+  function load() {
     const country = COUNTRIES.find((c) => c.code === state.country);
     if (!country) return;
-    try { localStorage.setItem('worldNews.choice', JSON.stringify({ country: state.country, category: state.category, english: english.checked })); } catch { /* ignore */ }
-    go.disabled = true;
-    skeleton();
-    setStatus(`Finding ${CATEGORIES[state.category].label.toLowerCase()} trending in ${country.name}…`);
-    try {
-      const result = await loadTrending({ countryCode: state.country, categoryKey: state.category, englishOnly: english.checked, fetchText: (u) => pacedFetch(u, () => run !== state.run) });
-      if (run !== state.run) return;   // a newer choice is loading
-      render(result);
-      const n = result.stories.length;
-      if (!n) setStatus(`No ${result.category.terms.length ? result.category.label.toLowerCase() + ' stories' : 'stories'} found for ${country.name} in the last 24 hours. Try "Top stories" or turn off English only.`, true);
-      else setStatus(`Top ${n} ${result.category.terms.length ? result.category.label.toLowerCase() + ' stories' : 'stories'} for ${country.name}, last 24 hours, from ${result.total} articles${result.widened ? ' (including coverage from outlets abroad)' : ''}.`);
-    } catch (e) {
-      if (run !== state.run) return;
-      list.textContent = '';
-      setStatus(e.message, true);
-    } finally {
-      if (run === state.run) go.disabled = false;
-    }
+    try { localStorage.setItem('worldNews.choice', JSON.stringify({ country: state.country, category: state.category })); } catch { /* ignore */ }
+    list.textContent = '';
+    window.NewsCore.searchLinks(country, state.category).forEach((l, i) => {
+      const li = document.createElement('li'); li.className = 'story';
+      const rank = document.createElement('div'); rank.className = 'rank'; rank.textContent = String(i + 1);
+      const body = document.createElement('div');
+      const a = document.createElement('a');
+      a.href = l.url; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = `${l.name}: "${l.query}"`;
+      const meta = document.createElement('div'); meta.className = 'meta'; meta.textContent = 'Opens the last 24 hours of coverage, ranked by that service';
+      body.append(a, meta); li.append(rank, body); list.append(li);
+    });
+    setStatus(`${CATEGORIES[state.category].label} in ${country.name}: tap a source to see what's trending now.`);
   }
 
   filter.addEventListener('input', () => fillCountries(filter.value));
   sel.addEventListener('change', () => { state.country = sel.value; load(); });
-  english.addEventListener('change', load);
-  go.addEventListener('click', load);
+    go.addEventListener('click', load);
 
   fillCountries();
   fillCategories();
