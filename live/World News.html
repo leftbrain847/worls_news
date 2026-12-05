@@ -88,23 +88,16 @@
 </main>
 
 <script id="core">
-// Pure logic (no DOM): queries, parsing, grouping and ranking. tests/core.test.mjs runs this script directly.
+// Pure logic (no DOM): countries, categories, search links and share links. tests/core.test.mjs runs this script directly.
 (function (root) {
   'use strict';
 
   const CONFIG = {
-    api: 'https://api.gdeltproject.org/api/v2/doc/doc',
-    timespan: '24h',        // "trending" window
-    maxRecords: 75,         // articles fetched per query (the API caps this at 250)
-    topN: 10,               // stories shown
-    similarity: 0.5,        // headline word overlap (Jaccard) for two articles to count as one story
-    minGapMs: 5500,         // the API asks for at most one request every 5 seconds
-    cacheMinutes: 15,
     defaultCountry: 'US',
     defaultCategory: 'top',
   };
 
-  // [display name, FIPS 10-4 code (the API's sourcecountry code), name to search headlines for]
+  // [display name, two-letter code (FIPS 10-4; used in share links), name to search for]
   // 196 countries: the 193 UN members, the 2 UN observer states (Holy See, Palestine) and Taiwan.
   const COUNTRIES = [
     ['Afghanistan','AF'],['Albania','AL'],['Algeria','AG'],['Andorra','AN'],['Angola','AO'],
@@ -149,164 +142,31 @@
     ['Zimbabwe','ZI'],
   ].map(([name, code, search]) => ({ name, code, search: search || name }));
 
-  // Each category narrows the query with words its stories tend to use; "top" adds none.
   const CATEGORIES = {
-    top:           { label: 'Top stories', terms: [] },
-    politics:      { label: 'Politics', terms: ['election', 'parliament', 'president', 'minister', 'government', 'senate', 'congress', 'opposition'] },
-    business:      { label: 'Business', terms: ['economy', 'business', 'market', 'stocks', 'inflation', 'company', 'trade', 'bank'] },
-    sports:        { label: 'Sports', terms: ['sport', 'football', 'soccer', 'cricket', 'basketball', 'tennis', 'rugby', 'match', 'league', 'olympic'] },
-    technology:    { label: 'Technology', terms: ['technology', 'tech', 'software', 'artificial intelligence', 'smartphone', 'cyber', 'startup', 'internet'] },
-    entertainment: { label: 'Entertainment', terms: ['film', 'movie', 'music', 'celebrity', 'actor', 'singer', 'television', 'concert'] },
-    health:        { label: 'Health', terms: ['health', 'hospital', 'disease', 'vaccine', 'outbreak', 'medical', 'doctors', 'virus'] },
-    science:       { label: 'Science', terms: ['science', 'scientists', 'research', 'space', 'climate', 'study', 'discovery', 'nasa'] },
+    top:           { label: 'Top stories' },
+    politics:      { label: 'Politics' },
+    business:      { label: 'Business' },
+    sports:        { label: 'Sports' },
+    technology:    { label: 'Technology' },
+    entertainment: { label: 'Entertainment' },
+    health:        { label: 'Health' },
+    science:       { label: 'Science' },
   };
-
-  const STOP = new Set(('the and for with from that this have has had are was were will would into over after about '
-    + 'than then they them their there what when where which while who whom why how its it\'s not but you your our out '
-    + 'new news says said say amid more most also just can could may might live update updates video watch photos').split(' '));
 
   function findCountry(code) {
     return COUNTRIES.find((c) => c.code === code) || null;
   }
 
-  function termGroup(terms) {
-    const t = terms.map((w) => (/\s/.test(w) ? `"${w}"` : w));
-    return t.length > 1 ? `(${t.join(' OR ')})` : t.join('');
-  }
-
-  // mode "source": outlets based in the country. mode "mention": any outlet, headline or text naming the country.
-  function buildQuery(country, categoryKey, { mode = 'source', englishOnly = false } = {}) {
-    const cat = CATEGORIES[categoryKey];
-    if (!country || !cat) throw new Error('unknown country or category');
-    const parts = [mode === 'source' ? `sourcecountry:${country.code}` : `"${country.search.replace(/"/g, '')}"`];
-    if (cat.terms.length) parts.push(termGroup(cat.terms));
-    if (englishOnly) parts.push('sourcelang:english');
-    return parts.join(' ');
-  }
-
-  function buildUrl(query, cfg = CONFIG) {
-    const p = new URLSearchParams({
-      query, mode: 'artlist', format: 'json', maxrecords: String(cfg.maxRecords),
-      timespan: cfg.timespan, sort: 'hybridrel',
-    });
-    return `${cfg.api}?${p}`;
-  }
-
-  // The API answers errors as plain text with status 200, and "no results" as {} or {"articles": []}.
-  function parseResponse(text) {
-    const s = String(text || '').trim();
-    if (!s) return [];
-    let data;
-    try { data = JSON.parse(s); } catch { throw new Error(`news service said: ${s.slice(0, 160)}`); }
-    const list = Array.isArray(data && data.articles) ? data.articles : [];
-    return list
-      .map((a) => ({
-        title: cleanTitle(a.title),
-        url: safeUrl(a.url),
-        domain: String(a.domain || '').toLowerCase(),
-        seen: parseSeenDate(a.seendate),
-        language: a.language || '',
-        sourceCountry: a.sourcecountry || '',
-      }))
-      .filter((a) => a.title && a.url);
-  }
-
-  function safeUrl(u) {
-    try {
-      const url = new URL(String(u));
-      return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : '';
-    } catch { return ''; }
-  }
-
-  function cleanTitle(t) {
-    return String(t || '').replace(/\s+/g, ' ').trim();
-  }
-
-  // "20261204T193000Z" -> Date (or null)
-  function parseSeenDate(s) {
-    const m = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/.exec(String(s || ''));
+  // Share links: #KE/sports -> { country: 'KE', category: 'sports' }, or null if either part is unknown.
+  function parseChoice(hash) {
+    const m = /^#?([A-Za-z]{2})(?:\/([a-z]+))?$/.exec(String(hash || '').trim());
     if (!m) return null;
-    const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]));
-    return Number.isNaN(d.getTime()) ? null : d;
+    const country = m[1].toUpperCase(), category = m[2] || CONFIG.defaultCategory;
+    return findCountry(country) && Object.hasOwn(CATEGORIES, category) ? { country, category } : null;
   }
 
-  function tokens(title) {
-    // drop a trailing " - Outlet Name" / " | Outlet" so the same story from two sites still matches
-    const t = title.replace(/\s+[-|–—]\s+[^-|–—]{2,40}$/, '').toLowerCase();
-    const words = t.match(/[\p{L}\p{N}]+/gu) || [];
-    return new Set(words.filter((w) => w.length > 2 && !STOP.has(w)));
-  }
-
-  function jaccard(a, b) {
-    if (!a.size || !b.size) return 0;
-    let n = 0;
-    for (const w of a) if (b.has(w)) n++;
-    return n / (a.size + b.size - n);
-  }
-
-  // Group articles that are the same story (same url, or similar headline) into stories.
-  function groupStories(articles, threshold = CONFIG.similarity) {
-    const stories = [];
-    const seenUrl = new Set();
-    articles.forEach((a, i) => {
-      if (seenUrl.has(a.url)) return;
-      seenUrl.add(a.url);
-      const tk = tokens(a.title);
-      const exact = a.title.toLowerCase();
-      const hit = stories.find((s) => s.key === exact || jaccard(s.tokens, tk) >= threshold);
-      if (hit) {
-        hit.articles.push(a);
-        hit.domains.add(a.domain);
-        if (a.seen && (!hit.latest || a.seen > hit.latest)) hit.latest = a.seen;
-      } else {
-        stories.push({ key: exact, tokens: tk, lead: a, articles: [a], domains: new Set([a.domain]), latest: a.seen, order: i });
-      }
-    });
-    return stories;
-  }
-
-  // Trending = most different outlets on the story, then most recent, then the API's own relevance order.
-  function rankStories(stories, n = CONFIG.topN) {
-    return [...stories]
-      .sort((x, y) => (y.domains.size - x.domains.size)
-        || ((y.latest ? y.latest.getTime() : 0) - (x.latest ? x.latest.getTime() : 0))
-        || (x.order - y.order))
-      .slice(0, n);
-  }
-
-  function timeAgo(date, now = new Date()) {
-    if (!date) return '';
-    const m = Math.max(0, Math.round((now - date) / 60000));
-    if (m < 60) return `${m} min ago`;
-    const h = Math.round(m / 60);
-    return h < 48 ? `${h} h ago` : `${Math.round(h / 24)} days ago`;
-  }
-
-  // End to end: query outlets in the country; if that gives fewer than 10 stories, add stories naming the country.
-  // fetchText(url) -> Promise<string> is injected so the UI can pace requests and tests can fake the service.
-  async function loadTrending({ countryCode, categoryKey, englishOnly = false, fetchText, cfg = CONFIG }) {
-    const country = findCountry(countryCode);
-    const used = [];
-    const run = async (mode) => {
-      const q = buildQuery(country, categoryKey, { mode, englishOnly });
-      used.push(q);
-      return parseResponse(await fetchText(buildUrl(q, cfg)));
-    };
-    let articles = await run('source');
-    let stories = groupStories(articles, cfg.similarity);
-    let widened = false;
-    if (stories.length < cfg.topN) {
-      // Keep what we have if the wider query fails (busy service, rejected phrase): fewer stories beat none.
-      try {
-        const more = await run('mention');
-        widened = true;
-        articles = articles.concat(more);
-        stories = groupStories(articles, cfg.similarity);
-      } catch (e) {
-        if (!stories.length) throw e;
-      }
-    }
-    return { country, category: CATEGORIES[categoryKey], stories: rankStories(stories, cfg.topN), queries: used, widened, total: articles.length };
+  function choiceHash(country, category) {
+    return `#${country}/${category}`;
   }
 
   // Search pages for the last 24 hours: links only, the page fetches nothing.
@@ -316,35 +176,33 @@
     { name: 'DuckDuckGo News', url: (q) => `https://duckduckgo.com/?q=${encodeURIComponent(q)}&iar=news&ia=news&df=d` },
   ];
   function searchLinks(country, categoryKey) {
-    const cat = CATEGORIES[categoryKey];
+    const cat = Object.hasOwn(CATEGORIES, categoryKey) ? CATEGORIES[categoryKey] : null;
     if (!country || !cat) throw new Error('unknown country or category');
     const q = categoryKey === 'top' ? country.search : `${country.search} ${cat.label.toLowerCase()}`;
     return SEARCHES.map((s) => ({ name: s.name, url: s.url(q), query: q }));
   }
 
-  root.NewsCore = {
-    SEARCHES, searchLinks,
-    CONFIG, COUNTRIES, CATEGORIES, findCountry, buildQuery, buildUrl, parseResponse, safeUrl, parseSeenDate,
-    tokens, jaccard, groupStories, rankStories, timeAgo, loadTrending,
-  };
+  root.NewsCore = { CONFIG, COUNTRIES, CATEGORIES, SEARCHES, findCountry, searchLinks, parseChoice, choiceHash };
 })(typeof window !== 'undefined' ? window : globalThis);
 </script>
 
 <script id="ui">
 (function () {
   'use strict';
-  const { CONFIG, COUNTRIES, CATEGORIES, loadTrending, timeAgo } = window.NewsCore;
+  const { CONFIG, COUNTRIES, CATEGORIES, searchLinks, parseChoice, choiceHash } = window.NewsCore;
   const $ = (id) => document.getElementById(id);
   const sel = $('country'), filter = $('filter'), cats = $('cats'), go = $('go');
   const status = $('status'), list = $('stories');
-  const state = { country: CONFIG.defaultCountry, category: CONFIG.defaultCategory, run: 0 };
+  const state = { country: CONFIG.defaultCountry, category: CONFIG.defaultCategory };
 
-  // Remember the last choice on this device (no server, nothing leaves the browser but the news query).
+  // A share link (#KE/sports) wins; otherwise the last choice on this device. Nothing leaves the browser.
   try {
     const saved = JSON.parse(localStorage.getItem('worldNews.choice') || 'null');
     if (saved && COUNTRIES.some((c) => c.code === saved.country)) state.country = saved.country;
-    if (saved && CATEGORIES[saved.category]) state.category = saved.category;
+    if (saved && Object.hasOwn(CATEGORIES, String(saved.category))) state.category = saved.category;
   } catch { /* storage unavailable: use defaults */ }
+  const shared = parseChoice(location.hash);
+  if (shared) Object.assign(state, shared);
 
   function fillCountries(q = '') {
     const needle = q.trim().toLowerCase();
@@ -379,66 +237,9 @@
     }
   }
 
-  // The API allows one request every 5 seconds per visitor: queue requests and keep 15-minute results.
-  let lastCall = 0;
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  async function pacedFetch(url, isStale = () => false) {
-    const key = `worldNews.cache:${url}`;
-    try {
-      const hit = JSON.parse(sessionStorage.getItem(key) || 'null');
-      if (hit && Date.now() - hit.at < CONFIG.cacheMinutes * 60000) return hit.text;
-    } catch { /* no cache */ }
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const wait = lastCall + CONFIG.minGapMs - Date.now();
-      if (wait > 0) { setStatus(`Waiting ${Math.ceil(wait / 1000)} s for the news service (it allows one request every 5 s)…`); await sleep(wait); }
-      if (isStale()) throw new Error('superseded');
-      lastCall = Date.now();
-      let res;
-      try { res = await fetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer' }); }
-      catch { res = null; }   // network error, or the service's busy reply (it carries no CORS header)
-      if (res && res.ok) {
-        const text = await res.text();
-        try { sessionStorage.setItem(key, JSON.stringify({ at: Date.now(), text })); } catch { /* full */ }
-        return text;
-      }
-      if (attempt === 0) setStatus('The news service is busy. Trying again in a few seconds…');
-    }
-    throw new Error('The news service is busy right now (it limits how often it can be asked). Wait a few seconds and press "Get top 10".');
-  }
-
   function setStatus(text, warn = false) {
     status.textContent = text;
     status.className = warn ? 'warn' : '';
-  }
-
-  function skeleton() {
-    list.textContent = '';
-    for (let i = 0; i < 4; i++) { const li = document.createElement('li'); li.className = 'skeleton'; list.append(li); }
-  }
-
-  function render(result) {
-    list.textContent = '';
-    const now = new Date();
-    result.stories.forEach((s, i) => {
-      const li = document.createElement('li'); li.className = 'story';
-      const rank = document.createElement('div'); rank.className = 'rank'; rank.textContent = String(i + 1);
-      const body = document.createElement('div');
-      const a = document.createElement('a');
-      a.href = s.lead.url; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = s.lead.title;
-      const meta = document.createElement('div'); meta.className = 'meta';
-      const badge = document.createElement('span'); badge.className = 'badge';
-      badge.textContent = `${s.domains.size} outlet${s.domains.size === 1 ? '' : 's'}`;
-      meta.append(badge, document.createTextNode([s.lead.domain, timeAgo(s.latest, now), s.lead.language].filter(Boolean).join(' · ')));
-      body.append(a, meta);
-      const others = [...s.domains].filter((d) => d && d !== s.lead.domain).slice(0, 4);
-      if (others.length) {
-        const also = document.createElement('div'); also.className = 'also';
-        also.textContent = `Also on ${others.join(', ')}${s.domains.size - 1 > others.length ? ' and more' : ''}`;
-        body.append(also);
-      }
-      li.append(rank, body);
-      list.append(li);
-    });
   }
 
   function load() {
@@ -446,7 +247,8 @@
     if (!country) return;
     try { localStorage.setItem('worldNews.choice', JSON.stringify({ country: state.country, category: state.category })); } catch { /* ignore */ }
     list.textContent = '';
-    window.NewsCore.searchLinks(country, state.category).forEach((l, i) => {
+    try { history.replaceState(null, '', choiceHash(state.country, state.category)); } catch { /* file:// or sandboxed */ }
+    searchLinks(country, state.category).forEach((l, i) => {
       const li = document.createElement('li'); li.className = 'story';
       const rank = document.createElement('div'); rank.className = 'rank'; rank.textContent = String(i + 1);
       const body = document.createElement('div');
@@ -460,7 +262,16 @@
 
   filter.addEventListener('input', () => fillCountries(filter.value));
   sel.addEventListener('change', () => { state.country = sel.value; load(); });
-    go.addEventListener('click', load);
+  go.addEventListener('click', load);
+  window.addEventListener('hashchange', () => {
+    const c = parseChoice(location.hash);
+    if (!c || (c.country === state.country && c.category === state.category)) return;
+    Object.assign(state, c);
+    filter.value = '';
+    fillCountries();
+    for (const x of cats.children) x.setAttribute('aria-pressed', String(x.dataset.key === state.category));
+    load();
+  });
 
   fillCountries();
   fillCategories();
