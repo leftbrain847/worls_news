@@ -111,6 +111,16 @@ test('end to end: keeps first-query stories when the wider query fails', async (
   await assert.rejects(core.loadTrending({ countryCode: 'TV', categoryKey: 'top', fetchText: async () => { throw new Error('busy'); } }), /busy/);
 });
 
+test('search links for every country and category, last 24 hours', () => {
+  for (const c of core.COUNTRIES) for (const k of Object.keys(core.CATEGORIES)) {
+    const links = core.searchLinks(c, k);
+    assert.equal(links.length, 3);
+    for (const l of links) assert.match(l.url, /^https:\/\//);
+  }
+  const g = new URL(core.searchLinks(core.findCountry('KE'), 'sports')[0].url);
+  assert.equal(g.searchParams.get('q'), 'Kenya sports when:1d');
+});
+
 test('time labels', () => {
   const now = new Date('2026-12-04T12:00:00Z');
   assert.equal(core.timeAgo(new Date('2026-12-04T11:45:00Z'), now), '15 min ago');
@@ -118,7 +128,7 @@ test('time labels', () => {
   assert.equal(core.timeAgo(null, now), '');
 });
 
-test('page loads nothing third-party but the news API', () => {
+test('page loads nothing third-party', () => {
   assert.ok(!/<script[^>]+src=/i.test(PAGE));
   assert.ok(!/<link[^>]+stylesheet/i.test(PAGE));
   assert.ok(!/@import|@font-face/i.test(PAGE));
