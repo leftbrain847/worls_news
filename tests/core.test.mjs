@@ -58,11 +58,35 @@ test('surprise me picks any country but the current one', () => {
   for (let i = 0; i < 200; i++) assert.notEqual(core.randomCountry('KE').code, 'KE');
 });
 
-test('page loads nothing third-party and fetches nothing', () => {
+test('page loads nothing third-party and fetches only its own daily file', () => {
   assert.ok(!/<script[^>]+src=/i.test(PAGE));
   assert.ok(!/<link[^>]+stylesheet/i.test(PAGE));
   assert.ok(!/@import|@font-face/i.test(PAGE));
-  assert.ok(!/\bfetch\(|XMLHttpRequest/.test(PAGE));
+  assert.ok(!/XMLHttpRequest|sendBeacon|WebSocket/.test(PAGE));
+  assert.equal((PAGE.match(/\bfetch\(/g) || []).length, 1);
+  assert.match(PAGE, /fetch\(headlinesUrl\(code\)/);
+});
+
+test('daily file URL is fixed per known country', () => {
+  assert.equal(core.headlinesUrl('KE'), 'https://raw.githubusercontent.com/leftbrain847/worls_news/news-data/headlines/KE.json');
+  assert.throws(() => core.headlinesUrl('../x'), /unknown/);
+});
+
+test('stories: only well-formed entries with http(s) links, capped at 10', () => {
+  const ok = (i) => ({ title: `Story ${i}`, url: `https://news.example/${i}`, outlet: 'Daily', outlets: 2, date: '2026-12-04T10:00:00Z' });
+  const data = { categories: { top: [
+    ok(1), { ...ok(2), url: 'javascript:alert(1)' }, { ...ok(3), title: '' }, { ...ok(4), title: 7 }, null,
+    { ...ok(5), outlets: 'many', date: 'nope', outlet: { x: 1 } },
+    ...Array.from({ length: 12 }, (_, i) => ok(10 + i)),
+  ], sports: 'oops' } };
+  const top = core.storiesFor(data, 'top');
+  assert.equal(top.length, 10);
+  assert.equal(top[0].title, 'Story 1');
+  assert.deepEqual([top[1].outlets, top[1].outlet, top[1].date], [1, '', null]);
+  assert.ok(top.every((s) => s.url.startsWith('https://')));
+  assert.deepEqual([...core.storiesFor(data, 'sports')], []);
+  assert.deepEqual([...core.storiesFor(data, 'constructor')], []);
+  assert.deepEqual([...core.storiesFor(null, 'top')], []);
 });
 
 test('outlets: only well-formed http(s) entries reach the page', () => {

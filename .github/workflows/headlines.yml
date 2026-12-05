@@ -1,0 +1,50 @@
+# Daily headlines for the World News page: reads each country's outlets' RSS/Atom feeds (scripts/fetch_headlines.mjs)
+# and publishes one small JSON file per country to the `news-data` branch, which the page reads from
+# raw.githubusercontent.com. Once a day, one request per feed; nothing else runs on a schedule here.
+#
+# The `news-data` branch holds data only and is replaced by a single fresh commit each run (no history to grow).
+# The headline script runs with no token in its environment; only the final push step gets this repo's own
+# GITHUB_TOKEN (contents: write, this repo only, expires when the job ends).
+name: headlines
+
+on:
+  schedule:
+    - cron: "23 10 * * *"   # daily, 10:23 UTC
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: headlines
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Load yesterday's feed list
+        # public repo: no credentials needed to read the data branch; a first run starts empty
+        run: git clone -q --depth 1 --branch news-data "https://github.com/${GITHUB_REPOSITORY}.git" out || mkdir -p out
+      - name: Build headlines
+        run: |
+          rm -rf out/.git
+          node scripts/fetch_headlines.mjs out
+      - name: Publish to the news-data branch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd out
+          git init -q -b news-data
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" add -A
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "headlines $(date -u +%F)"
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          git -c http.extraheader="AUTHORIZATION: basic $auth" push -q --force \
+            "https://github.com/${GITHUB_REPOSITORY}.git" news-data:news-data

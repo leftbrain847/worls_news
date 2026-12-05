@@ -1,0 +1,72 @@
+import { test } from 'node:test';
+import assert from 'node:assert';
+import { parseFeed, discoverFeeds, decode, categoriesOf, rankCountry, CONFIG } from '../scripts/fetch_headlines.mjs';
+
+const RSS = `<?xml version="1.0"?><rss><channel><title>Daily Nation</title>
+<item><title><![CDATA[Kenya wins <b>rugby</b> sevens final]]></title><link>https://nation.africa/sport/1</link>
+<pubDate>Fri, 04 Dec 2026 10:00:00 GMT</pubDate></item>
+<item><title>Parliament passes budget &amp; tax bill</title><link>/news/2</link><pubDate>Fri, 04 Dec 2026 09:00:00 GMT</pubDate></item>
+<item><title>Evil</title><link>javascript:alert(1)</link></item>
+<item><title>&lt;script&gt;alert(1)&lt;/script&gt;Clean title</title><link>https://nation.africa/3</link></item>
+</channel></rss>`;
+
+const ATOM = `<feed xmlns="http://www.w3.org/2005/Atom"><entry><title type="html">Storm hits coast</title>
+<link rel="alternate" href="https://example.com/a"/><updated>2026-12-04T08:00:00Z</updated></entry></feed>`;
+
+test('parses RSS: CDATA, entities, relative links; drops unsafe links and markup', () => {
+  const items = parseFeed(RSS, 'https://nation.africa/rss');
+  assert.deepEqual(items.map((i) => i.title), ['Kenya wins rugby sevens final', 'Parliament passes budget & tax bill', 'alert(1) Clean title']);
+  assert.equal(items[1].url, 'https://nation.africa/news/2');
+  assert.equal(items[0].date, '2026-12-04T10:00:00.000Z');
+  assert.equal(items[2].date, null);
+  assert.ok(!items.some((i) => /javascript|<|>/.test(i.url + i.title)));
+});
+
+test('parses Atom entries', () => {
+  assert.deepEqual(parseFeed(ATOM, 'https://example.com/'), [{ title: 'Storm hits coast', url: 'https://example.com/a', date: '2026-12-04T08:00:00.000Z' }]);
+  assert.deepEqual(parseFeed('not xml at all', 'https://x.example/'), []);
+});
+
+test('finds feeds advertised on a homepage, skipping comment feeds', () => {
+  const html = `<head><link rel="alternate" type="application/rss+xml" href="/feed/">
+    <link rel="alternate" type="application/rss+xml" href="/comments/feed/">
+    <link rel='alternate' type='application/atom+xml' href='https://cdn.example.com/atom.xml'>
+    <link rel="stylesheet" href="/x.css"><link rel="alternate" type="application/rss+xml" href="javascript:1"></head>`;
+  assert.deepEqual(discoverFeeds(html, 'https://news.example.com/'), ['https://news.example.com/feed/', 'https://cdn.example.com/atom.xml']);
+});
+
+test('decodes numeric entities and strips encoded markup', () => {
+  assert.equal(decode('Caf&#233; &#x2014; &lt;i&gt;news&lt;/i&gt;'), 'Café — news');
+});
+
+test('categories come from whole words in the headline', () => {
+  assert.deepEqual(categoriesOf('Kenya wins rugby sevens final'), ['top', 'sports']);
+  assert.deepEqual(categoriesOf('Central bank raises rates as inflation bites'), ['top', 'business']);
+  assert.deepEqual(categoriesOf('Paint dries slowly'), ['top']);
+  assert.ok(!categoriesOf('Captain of the team').includes('technology'));   // "ai" only as a whole word
+});
+
+test('ranks stories by how many outlets run them, then recency, within the window', () => {
+  const now = new Date('2026-12-04T12:00:00Z');
+  const at = (h) => new Date(now - h * 3600e3).toISOString();
+  const items = [
+    { title: 'Kenya wins rugby sevens final in Dubai', url: 'https://a/1', date: at(1), outlet: 'A' },
+    { title: 'Kenya wins the rugby sevens final in Dubai - Star', url: 'https://b/1', date: at(2), outlet: 'B' },
+    { title: 'Kenya wins rugby sevens final in Dubai', url: 'https://c/1', date: at(3), outlet: 'C' },
+    { title: 'Parliament passes new budget', url: 'https://a/2', date: at(0.5), outlet: 'A' },
+    { title: 'Old story about elections', url: 'https://a/3', date: at(CONFIG.windowHours + 1), outlet: 'A' },
+    { title: 'Undated story', url: 'https://a/4', date: null, outlet: 'A' },
+  ];
+  const r = rankCountry(items, now);
+  assert.deepEqual(r.top.map((s) => [s.title, s.outlets]), [['Kenya wins rugby sevens final in Dubai', 3], ['Parliament passes new budget', 1]]);
+  assert.deepEqual(r.sports.map((s) => s.outlets), [3]);
+  assert.deepEqual(r.politics.map((s) => s.title), ['Parliament passes new budget']);
+  assert.deepEqual(Object.keys(r), ['top', 'politics', 'business', 'sports', 'technology', 'entertainment', 'health', 'science']);
+});
+
+test('caps each category at 10', () => {
+  const now = new Date('2026-12-04T12:00:00Z');
+  const words = 'alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike'.split(' ');
+  const items = words.map((w, i) => ({ title: `${w} ${w}x story number${i}`, url: `https://x/${i}`, date: now.toISOString(), outlet: 'X' }));
+  assert.equal(rankCountry(items, now).top.length, CONFIG.perCategory);
+});
