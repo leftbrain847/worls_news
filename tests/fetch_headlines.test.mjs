@@ -70,3 +70,22 @@ test('caps each category at 10', () => {
   const items = words.map((w, i) => ({ title: `${w} ${w}x story number${i}`, url: `https://x/${i}`, date: now.toISOString(), outlet: 'X' }));
   assert.equal(rankCountry(items, now).top.length, CONFIG.perCategory);
 });
+
+test('hostile input parses in linear time and long links are dropped', () => {
+  const big = 3 * 1024 * 1024;
+  const cases = [
+    () => discoverFeeds('<link'.repeat(big / 5), 'https://a.example/'),
+    () => parseFeed('<item>'.repeat(big / 6), 'https://a.example/'),
+    () => parseFeed('<item><title>'.repeat(big / 13), 'https://a.example/'),
+    () => parseFeed('<rss><item><title>' + '<![CDATA['.repeat(big / 9), 'https://a.example/'),
+    () => decode('<'.repeat(big)),
+  ];
+  for (const run of cases) {
+    const t = Date.now();
+    run();
+    assert.ok(Date.now() - t < 2000, `took ${Date.now() - t} ms`);
+  }
+  const long = 'https://a.example/' + 'x'.repeat(3000);
+  assert.deepEqual(parseFeed(`<item><title>A long one</title><link>${long}</link></item>`, 'https://a.example/'), []);
+  assert.equal(parseFeed('<item><title>Ok</title><link>https://a.example/1</link></item><item>', 'https://a.example/').length, 1);
+});

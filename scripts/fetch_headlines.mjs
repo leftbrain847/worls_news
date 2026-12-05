@@ -12,6 +12,10 @@ export const CONFIG = {
   userAgent: 'world-news-sprint-page/0.1 (+https://github.com/leftbrain847/worls_news)',
   timeoutMs: 10000,
   maxBytes: 3 * 1024 * 1024,   // a feed or homepage bigger than this is skipped
+  parseChars: 512 * 1024,      // only this much of a page is parsed (keeps the regexes fast on hostile input)
+  maxUrl: 2048,                // longer story or feed links are dropped
+  maxBlock: 32 * 1024,         // a feed item bigger than this is skipped
+  maxField: 8 * 1024,          // text decoded from one field (title, link, date) is cut to this
   concurrency: 8,
   windowHours: 36,             // stories newer than this count (a daily run, so a little over a day)
   perCategory: 10,
@@ -41,9 +45,9 @@ const STOP = new Set(('the and for with from that this have has had are was were
 
 const ENT = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
 export function decode(s) {
-  return String(s || '')
+  return String(s || '').slice(0, CONFIG.maxField)   // bounded input keeps the lazy CDATA match cheap
     .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
-    .replace(/<[^>]*>/g, ' ')                       // feeds put markup in titles; keep the text only
+    .replace(/<[^<>]*>/g, ' ')                      // feeds put markup in titles; keep the text only
     .replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (m, e) => {
       if (e[0] === '#') {
         const n = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
@@ -51,33 +55,46 @@ export function decode(s) {
       }
       return ENT[e.toLowerCase()] ?? m;
     })
-    .replace(/<[^>]*>/g, ' ')                       // markup that was entity-encoded
+    .replace(/<[^<>]*>/g, ' ')                      // markup that was entity-encoded
     .replace(/\s+/g, ' ')
     .trim();
 }
 
 export function safeUrl(u, base) {
   try {
-    const url = new URL(String(u).trim(), base);
-    return (url.protocol === 'https:' || url.protocol === 'http:') && !url.username && !url.password ? url.href : '';
+    const url = new URL(String(u).trim().slice(0, CONFIG.maxUrl + 1), base);
+    return (url.protocol === 'https:' || url.protocol === 'http:') && !url.username && !url.password
+      && url.href.length <= CONFIG.maxUrl ? url.href : '';
   } catch { return ''; }
 }
 
-const tag = (block, name) => {
-  const m = new RegExp(`<${name}(?:\\s[^>]*)?>([\\s\\S]*?)</${name}>`, 'i').exec(block);
-  return m ? m[1] : '';
-};
+// Linear-time scanning: find an opening tag, then its closing tag once from there. (A lazy
+// `<x>([\s\S]*?)</x>` regex rescans to the end for every unclosed opener: quadratic on hostile input.)
+const esc = (name) => name.replace(/[^a-z0-9]/gi, (c) => '\\' + c);
+function element(text, names, from = 0) {
+  const open = new RegExp(`<(${names.map(esc).join('|')})(?:\\s[^<>]*)?>`, 'gi');
+  open.lastIndex = from;
+  const m = open.exec(text);
+  if (!m) return null;
+  const close = new RegExp(`</${esc(m[1])}\\s*>`, 'gi');
+  close.lastIndex = open.lastIndex;
+  const c = close.exec(text);
+  if (!c) return null;                       // unclosed: nothing after it can close either, so stop
+  return { inner: text.slice(open.lastIndex, c.index), end: close.lastIndex };
+}
+const tag = (block, name) => element(block, [name])?.inner ?? '';
 
 // RSS <item> and Atom <entry> -> [{ title, url, date }]
 export function parseFeed(xml, base) {
   const out = [];
-  const text = String(xml || '');
-  for (const m of text.matchAll(/<(item|entry)(?:\s[^>]*)?>([\s\S]*?)<\/\1>/gi)) {
-    const block = m[2];
+  const text = String(xml || '').slice(0, CONFIG.parseChars);
+  for (let pos = 0, el; (el = element(text, ['item', 'entry'], pos)); pos = el.end) {
+    const block = el.inner;
+    if (block.length > CONFIG.maxBlock) continue;
     const title = decode(tag(block, 'title')).slice(0, 240);
     let link = decode(tag(block, 'link'));
     if (!link) {
-      const alt = /<link\b[^>]*rel=["']?alternate["']?[^>]*>/i.exec(block) || /<link\b[^>]*href=[^>]*>/i.exec(block);
+      const alt = /<link\b[^<>]*rel=["']?alternate["']?[^<>]*>/i.exec(block) || /<link\b[^<>]*href=[^<>]*>/i.exec(block);
       const href = alt && /href=["']([^"']+)["']/i.exec(alt[0]);
       link = href ? decode(href[1]) : '';
     }
@@ -93,8 +110,9 @@ export function parseFeed(xml, base) {
 // <link rel="alternate" type="application/rss+xml|atom+xml" href="..."> on a homepage -> feed URLs
 export function discoverFeeds(html, base) {
   const found = [];
-  for (const m of String(html || '').matchAll(/<link\b[^>]*>/gi)) {
+  for (const m of String(html || '').slice(0, CONFIG.parseChars).matchAll(/<link\b[^<>]*>/gi)) {
     const t = m[0];
+    if (t.length > 2048) continue;
     if (!/rel=["']?[^"'>]*alternate/i.test(t) || !/type=["']?application\/(rss|atom)\+xml/i.test(t)) continue;
     const href = /href=["']([^"']+)["']/i.exec(t);
     const u = href && safeUrl(decode(href[1]), base);
