@@ -262,7 +262,7 @@
 
   filter.addEventListener('input', () => fillCountries(filter.value));
   sel.addEventListener('change', () => { state.country = sel.value; load(); });
-    go.addEventListener('click', load);
+  go.addEventListener('click', load);
   window.addEventListener('hashchange', () => {
     const c = parseChoice(location.hash);
     if (!c || (c.country === state.country && c.category === state.category)) return;
