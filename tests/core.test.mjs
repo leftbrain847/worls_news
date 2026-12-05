@@ -7,7 +7,7 @@ import vm from 'node:vm';
 const PAGE = readFileSync(new URL('../src/world_news.html', import.meta.url), 'utf8');
 const core = (() => {
   const src = /<script id="core">([\s\S]*?)<\/script>/.exec(PAGE)[1];
-  const ctx = {};
+  const ctx = { URL };   // the browser globals the core script uses
   vm.createContext(ctx);
   vm.runInContext(src, ctx);
   return ctx.NewsCore;
@@ -63,4 +63,30 @@ test('page loads nothing third-party and fetches nothing', () => {
   assert.ok(!/<link[^>]+stylesheet/i.test(PAGE));
   assert.ok(!/@import|@font-face/i.test(PAGE));
   assert.ok(!/\bfetch\(|XMLHttpRequest/.test(PAGE));
+});
+
+test('outlets: only well-formed http(s) entries reach the page', () => {
+  const data = { countries: { KE: [
+    { name: 'Daily Nation', url: 'https://nation.africa/' },
+    { name: 'Bad', url: 'javascript:alert(1)' },
+    { name: 'Data', url: 'data:text/html,hi' },
+    { name: '', url: 'https://x.example/' },
+    { name: 'No url' },
+    null,
+    { name: 'Plain http', url: 'http://www.example.co.ke/news' },
+  ] } };
+  const out = core.outletsFor(data, 'KE');
+  assert.deepEqual(out.map((o) => o.host), ['nation.africa', 'example.co.ke']);
+  assert.deepEqual([...core.outletsFor(data, 'ZZ')], []);
+  assert.deepEqual([...core.outletsFor(data, 'constructor')], []);
+  assert.deepEqual([...core.outletsFor({ countries: { KE: 'oops' } }, 'KE')], []);
+  assert.deepEqual([...core.outletsFor(null, 'KE')], []);
+});
+
+test('embedded outlet data parses and covers known codes only', () => {
+  const block = /<script id="outlets" type="application\/json">([\s\S]*?)<\/script>/.exec(PAGE)[1];
+  const data = JSON.parse(block);
+  const codes = new Set(core.COUNTRIES.map((c) => c.code));
+  for (const code of Object.keys(data.countries)) assert.ok(codes.has(code), code);
+  assert.ok(!/<\/script|<!--/i.test(block));
 });
