@@ -161,7 +161,7 @@
     const m = /^#?([A-Za-z]{2})(?:\/([a-z]+))?$/.exec(String(hash || '').trim());
     if (!m) return null;
     const country = m[1].toUpperCase(), category = m[2] || CONFIG.defaultCategory;
-    return findCountry(country) && CATEGORIES[category] ? { country, category } : null;
+    return findCountry(country) && Object.hasOwn(CATEGORIES, category) ? { country, category } : null;
   }
 
   function choiceHash(country, category) {
@@ -175,7 +175,7 @@
     { name: 'DuckDuckGo News', url: (q) => `https://duckduckgo.com/?q=${encodeURIComponent(q)}&iar=news&ia=news&df=d` },
   ];
   function searchLinks(country, categoryKey) {
-    const cat = CATEGORIES[categoryKey];
+    const cat = Object.hasOwn(CATEGORIES, categoryKey) ? CATEGORIES[categoryKey] : null;
     if (!country || !cat) throw new Error('unknown country or category');
     const q = categoryKey === 'top' ? country.search : `${country.search} ${cat.label.toLowerCase()}`;
     return SEARCHES.map((s) => ({ name: s.name, url: s.url(q), query: q }));
@@ -198,7 +198,7 @@
   try {
     const saved = JSON.parse(localStorage.getItem('worldNews.choice') || 'null');
     if (saved && COUNTRIES.some((c) => c.code === saved.country)) state.country = saved.country;
-    if (saved && CATEGORIES[saved.category]) state.category = saved.category;
+    if (saved && Object.hasOwn(CATEGORIES, String(saved.category))) state.category = saved.category;
   } catch { /* storage unavailable: use defaults */ }
   const shared = parseChoice(location.hash);
   if (shared) Object.assign(state, shared);

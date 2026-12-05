@@ -37,6 +37,7 @@ test('search links for every country and category, last 24 hours', () => {
   assert.equal(g.searchParams.get('q'), 'Kenya sports when:1d');
   assert.equal(core.searchLinks(core.findCountry('UK'), 'top')[0].query, 'Britain');
   assert.throws(() => core.searchLinks(core.findCountry('KE'), 'nope'), /unknown/);
+  assert.throws(() => core.searchLinks(core.findCountry('KE'), 'constructor'), /unknown/);
 });
 
 test('share links round-trip and reject junk', () => {
@@ -46,7 +47,7 @@ test('share links round-trip and reject junk', () => {
     assert.equal(back.category, 'health');
   }
   assert.deepEqual({ ...core.parseChoice('#ke') }, { country: 'KE', category: 'top' });
-  for (const bad of ['', '#', '#ZZ/sports', '#KE/nope', '#KE/sports/x', '#<script>', 'javascript:1']) {
+  for (const bad of ['', '#', '#ZZ/sports', '#KE/nope', '#KE/sports/x', '#<script>', 'javascript:1', '#KE/constructor', '#KE/toString']) {
     assert.equal(core.parseChoice(bad), null, bad);
   }
 });
