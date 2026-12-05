@@ -52,6 +52,12 @@ test('share links round-trip and reject junk', () => {
   }
 });
 
+test('surprise me picks any country but the current one', () => {
+  assert.equal(core.randomCountry('AF', () => 0).code, 'AL');
+  assert.equal(core.randomCountry('AF', () => 0.999999).code, 'ZI');
+  for (let i = 0; i < 200; i++) assert.notEqual(core.randomCountry('KE').code, 'KE');
+});
+
 test('page loads nothing third-party and fetches nothing', () => {
   assert.ok(!/<script[^>]+src=/i.test(PAGE));
   assert.ok(!/<link[^>]+stylesheet/i.test(PAGE));
