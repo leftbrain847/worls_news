@@ -94,8 +94,9 @@ export function parseFeed(xml, base) {
     const title = decode(tag(block, 'title')).slice(0, 240);
     let link = decode(tag(block, 'link'));
     if (!link) {
-      const alt = /<link\b[^<>]*rel=["']?alternate["']?[^<>]*>/i.exec(block) || /<link\b[^<>]*href=[^<>]*>/i.exec(block);
-      const href = alt && /href=["']([^"']+)["']/i.exec(alt[0]);
+      const links = (block.match(/<link\b[^<>]*>/gi) || []).filter((t) => t.length <= 2048);
+      const alt = links.find((t) => /rel=["']?alternate\b/i.test(t)) || links.find((t) => /href=/i.test(t));
+      const href = alt && /href=["']([^"']+)["']/i.exec(alt);
       link = href ? decode(href[1]) : '';
     }
     if (!link) link = decode(tag(block, 'guid'));

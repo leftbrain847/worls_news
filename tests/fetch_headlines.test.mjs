@@ -89,3 +89,11 @@ test('hostile input parses in linear time and long links are dropped', () => {
   assert.deepEqual(parseFeed(`<item><title>A long one</title><link>${long}</link></item>`, 'https://a.example/'), []);
   assert.equal(parseFeed('<item><title>Ok</title><link>https://a.example/1</link></item><item>', 'https://a.example/').length, 1);
 });
+
+test('atom link fallback stays fast on repeated href=', () => {
+  const item = '<entry><title>T</title><link ' + 'href='.repeat(6500) + '</entry>';
+  const t = Date.now();
+  parseFeed(item.repeat(Math.floor(3e6 / item.length)), 'https://a.example/');
+  assert.ok(Date.now() - t < 1000, `took ${Date.now() - t} ms`);
+  assert.equal(parseFeed('<entry><title>T</title><link rel="alternate" href="https://a.example/x"/></entry>', 'https://a.example/')[0].url, 'https://a.example/x');
+});
