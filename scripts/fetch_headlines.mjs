@@ -167,18 +167,41 @@ export function rankCountry(items, now = new Date(), cfg = CONFIG) {
 
 // ---------- network ----------
 
-async function get(url, cfg = CONFIG) {
+export async function get(url, cfg = CONFIG) {
   const res = await fetch(url, {
     headers: { 'User-Agent': cfg.userAgent, Accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml, text/html;q=0.8' },
     redirect: 'follow',
     signal: AbortSignal.timeout(cfg.timeoutMs),
   });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const len = Number(res.headers.get('content-length') || 0);
-  if (len > cfg.maxBytes) throw new Error('too big');
-  const buf = new Uint8Array(await res.arrayBuffer());
-  if (buf.length > cfg.maxBytes) throw new Error('too big');
+  // Every response body is either read to the end or cancelled: a body left paused can crash
+  // Node's HTTP client later, outside any try/catch, when the server closes the socket.
+  const drop = (why) => { res.body?.cancel().catch(() => {}); throw new Error(why); };
+  if (!res.ok) drop(`HTTP ${res.status}`);
+  if (Number(res.headers.get('content-length') || 0) > cfg.maxBytes) drop('too big');
+  if (!res.body) return { text: '', url: res.url || url };
+  const reader = res.body.getReader();
+  const parts = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > cfg.maxBytes) { reader.cancel().catch(() => {}); throw new Error('too big'); }
+    parts.push(value);
+  }
+  const buf = new Uint8Array(size);
+  let at = 0;
+  for (const p of parts) { buf.set(p, at); at += p.length; }
   return { text: new TextDecoder('utf-8', { fatal: false }).decode(buf), url: res.url || url };
+}
+
+// Backstop: an internal assertion in Node's HTTP client (undici) on one bad connection must not end
+// the whole run. Only errors raised inside undici are contained; anything else still crashes.
+let contained = 0;
+export function containUndici(err) {
+  if (!String(err?.stack || '').includes('undici')) return false;
+  if (!contained++) console.warn(`contained an HTTP client error: ${err.message}`);
+  return true;
 }
 
 async function pool(list, n, fn) {
@@ -248,11 +271,12 @@ async function main(outDir, only) {
   writeFileSync(join(outDir, 'summary.json'), JSON.stringify(summary, null, 1));
   const n = Object.values(summary.countries);
   console.log(`feeds ok ${feedsOk}, failed ${feedsFailed}; countries with headlines ${n.filter((c) => c.top).length}/${n.length}; `
-    + `with a full top 10 ${n.filter((c) => c.top >= cfg.perCategory).length}`);
+    + `with a full top 10 ${n.filter((c) => c.top >= cfg.perCategory).length}; contained HTTP client errors ${contained}`);
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const [outDir, ...only] = process.argv.slice(2);
   if (!outDir) { console.error('usage: node scripts/fetch_headlines.mjs <out-dir> [CODE ...]'); process.exit(2); }
+  process.on('uncaughtException', (e) => { if (!containUndici(e)) { console.error(e); process.exit(1); } });
   main(outDir, only).catch((e) => { console.error(`fetch_headlines: ${e.message}`); process.exit(1); });
 }
