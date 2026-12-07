@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert';
-import { parseFeed, discoverFeeds, decode, categoriesOf, rankCountry, CONFIG } from '../scripts/fetch_headlines.mjs';
+import { parseFeed, discoverFeeds, decode, categoriesOf, rankCountry, CONFIG, get, containUndici } from '../scripts/fetch_headlines.mjs';
+import { createServer } from 'node:http';
 
 const RSS = `<?xml version="1.0"?><rss><channel><title>Daily Nation</title>
 <item><title><![CDATA[Kenya wins <b>rugby</b> sevens final]]></title><link>https://nation.africa/sport/1</link>
@@ -96,4 +97,30 @@ test('atom link fallback stays fast on repeated href=', () => {
   parseFeed(item.repeat(Math.floor(3e6 / item.length)), 'https://a.example/');
   assert.ok(Date.now() - t < 1000, `took ${Date.now() - t} ms`);
   assert.equal(parseFeed('<entry><title>T</title><link rel="alternate" href="https://a.example/x"/></entry>', 'https://a.example/')[0].url, 'https://a.example/x');
+});
+
+test('get reads, rejects and drops bodies without leaving sockets paused', async () => {
+  const srv = createServer((req, res) => {
+    if (req.url === '/ok') return res.end('<rss></rss>');
+    if (req.url === '/404') { res.statusCode = 404; return res.end('x'.repeat(200000)); }
+    if (req.url === '/huge') { res.write('x'.repeat(65536)); const t = setInterval(() => res.write('x'.repeat(65536)), 1); req.on('close', () => clearInterval(t)); return; }
+    if (req.url === '/cut') { res.write('partial'); return setTimeout(() => res.destroy(), 20); }
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${srv.address().port}`;
+  const cfg = { ...CONFIG, maxBytes: 300000, timeoutMs: 3000 };
+  try {
+    assert.equal((await get(`${base}/ok`, cfg)).text, '<rss></rss>');
+    await assert.rejects(get(`${base}/404`, cfg), /HTTP 404/);
+    await assert.rejects(get(`${base}/huge`, cfg), /too big/);
+    await assert.rejects(get(`${base}/cut`, cfg));
+    for (let i = 0; i < 20; i++) await Promise.allSettled([get(`${base}/404`, cfg), get(`${base}/huge`, cfg), get(`${base}/cut`, cfg)]);
+    await new Promise((r) => setTimeout(r, 200));      // give any late socket error time to surface
+  } finally { srv.closeAllConnections(); srv.close(); }
+});
+
+test('only undici-internal errors are contained', () => {
+  const e = new Error('x'); e.stack = 'AssertionError\n    at Parser.finish (node:internal/deps/undici/undici:7449:9)';
+  assert.equal(containUndici(e), true);
+  assert.equal(containUndici(new Error('boom')), false);
 });
